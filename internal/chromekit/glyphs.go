@@ -1,5 +1,7 @@
 package chromekit
 
+import "tuios.dev/ui/token"
+
 import "sync/atomic"
 
 var ascii atomic.Bool
@@ -110,6 +112,17 @@ func DashRuleGlyph() string {
 // is on. Sigil is the same mark plus its trailing space, which is the two-cell
 // form list rows and search lines use.
 func SigilMark() string {
+	if CurrentLook().Select != token.SelectDefault {
+		return " "
+	}
+	return fieldMark()
+}
+
+// FieldSigil is the mark and space before a text field. A style that drops
+// the row marker keeps it: it says where typing goes.
+func FieldSigil() string { return fieldMark() + " " }
+
+func fieldMark() string {
 	def := "›"
 	if UseASCII() {
 		def = ">"

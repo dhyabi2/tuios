@@ -694,6 +694,8 @@ type OS struct {
 	paneLoads      map[string]paneLoad
 	paneLoadsFresh bool
 	paneLoadCh     chan paneLoadedMsg
+	panePrimes     panePrimes
+	switchFrames   switchFrames
 	// ExitReason records why the program stopped, for the caller to report and
 	// to pick an exit status. Empty means the user quit or detached normally.
 	// It is written only on the Bubble Tea goroutine, in Update.
@@ -1162,6 +1164,8 @@ type OS struct {
 	settingsSearch   settingsSearchState
 	settingsUndo     []settingsUndoEntry
 	settingsPages    []settingsPage
+	styleTab         int
+	stackedOverlays  bool
 	wheelMoving      bool
 
 	configApplyPending bool
@@ -1713,6 +1717,8 @@ func (m *OS) SwitchToSession(targetSession string) error {
 		return errfmt.Errorf("session name cannot be empty")
 	}
 	m.cancelHostOpen()
+	m.endSwitch(false)
+	m.captureSwitchFrame()
 
 	m.LogInfo("[SWITCH] Starting: %s → %s", m.SessionName, targetSession)
 
