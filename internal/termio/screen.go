@@ -225,7 +225,24 @@ func (s *Screen) Commit() {
 		s.diff(buf)
 		s.staged = nil
 	}
-	lv := s.last
+	out := s.encode(s.pre.Bytes(), s.last, v, false)
+	switch {
+	case s.out.over(len(out)):
+		s.cf.enc.Invalidate()
+		s.out.replace(s.encode([]byte(ansi.SetModeAltScreenSaveCursor), staleView(v), v, true))
+	case len(out) > 0 || s.framed:
+		s.out.enqueue(out)
+	}
+	s.pre.Reset()
+	s.framed = false
+	s.last = v
+	s.view = nil
+}
+
+// encode returns pre, the modes that change lv into v, the cells the encoder
+// owes and the cursor. force writes the cursor visibility even when lv
+// already has it.
+func (s *Screen) encode(pre []byte, lv, v *tea.View, force bool) []byte {
 	first := lv == nil
 	var modes, post bytes.Buffer
 	writeModes(&modes, lv, v)
@@ -241,7 +258,7 @@ func (s *Screen) Commit() {
 
 	didShow := !first && lv.Cursor != nil
 	show := v.Cursor != nil
-	change := first || didShow != show
+	change := first || force || didShow != show
 	around := !s.syncd && s.body.Len() > 0 && show && didShow
 	if (change && !show) || around {
 		modes.WriteString(ansi.ResetModeTextCursorEnable)
@@ -250,19 +267,43 @@ func (s *Screen) Commit() {
 		post.WriteString(ansi.SetModeTextCursorEnable)
 	}
 
-	out := make([]byte, 0, s.pre.Len()+modes.Len()+s.body.Len()+post.Len())
-	out = append(out, s.pre.Bytes()...)
+	out := make([]byte, 0, len(pre)+modes.Len()+s.body.Len()+post.Len())
+	out = append(out, pre...)
 	out = append(out, modes.Bytes()...)
 	out = append(out, s.body.Bytes()...)
 	out = append(out, post.Bytes()...)
-	if len(out) > 0 || s.framed {
-		s.out.enqueue(out)
-	}
-	s.pre.Reset()
 	s.body.Reset()
-	s.framed = false
-	s.last = v
-	s.view = nil
+	return out
+}
+
+type staleColor struct{}
+
+func (staleColor) RGBA() (r, g, b, a uint32) { return 0, 0, 0, 0xffff }
+
+// staleView returns a view that differs from v in every mode, so the modes
+// written from it to v set or reset each one. A repaint needs that: the
+// terminal's modes are unknown once queued frames are dropped.
+func staleView(v *tea.View) *tea.View {
+	lv := &tea.View{
+		DisableBracketedPasteMode: !v.DisableBracketedPasteMode,
+		ReportFocus:               !v.ReportFocus,
+		WindowTitle:               v.WindowTitle + " ",
+		KeyboardEnhancements:      v.KeyboardEnhancements,
+		ForegroundColor:           staleColor{},
+		BackgroundColor:           staleColor{},
+		Cursor:                    &tea.Cursor{Color: staleColor{}},
+	}
+	lv.KeyboardEnhancements.ReportEventTypes = !v.KeyboardEnhancements.ReportEventTypes
+	if v.MouseMode == tea.MouseModeAllMotion {
+		lv.MouseMode = tea.MouseModeCellMotion
+	} else {
+		lv.MouseMode = tea.MouseModeAllMotion
+	}
+	if v.Cursor != nil {
+		lv.Cursor.Shape = (v.Cursor.Shape + 1) % 3
+		lv.Cursor.Blink = v.Cursor.Blink
+	}
+	return lv
 }
 
 // Sync writes the frames Commit queued now, on the caller's goroutine, and

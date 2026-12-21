@@ -8,6 +8,11 @@ import (
 	"github.com/charmbracelet/x/term"
 )
 
+// maxPending caps the bytes queued for a terminal that does not read. A
+// frame that would pass it replaces the queue with one repaint, so a stalled
+// client holds at most one full frame past the cap.
+var maxPending = 4 << 20
+
 type writer struct {
 	out     io.Writer
 	wmu     sync.Mutex
@@ -33,6 +38,31 @@ func (w *writer) enqueue(b []byte) {
 		return
 	}
 	w.pending = append(w.pending, b...)
+	w.queued = true
+	w.mu.Unlock()
+	select {
+	case w.wake <- struct{}{}:
+	default:
+	}
+}
+
+// over reports whether queueing n more bytes passes maxPending. An empty
+// queue always takes the frame, so a frame larger than the cap still goes out.
+func (w *writer) over(n int) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return len(w.pending) > 0 && len(w.pending)+n > maxPending
+}
+
+// replace drops the queued frames and queues b in their place. b must draw
+// the whole screen, because the terminal never sees the frames dropped.
+func (w *writer) replace(b []byte) {
+	w.mu.Lock()
+	if w.stopped {
+		w.mu.Unlock()
+		return
+	}
+	w.pending = append([]byte(nil), b...)
 	w.queued = true
 	w.mu.Unlock()
 	select {
